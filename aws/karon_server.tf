@@ -17,6 +17,7 @@ resource "aws_instance" "karon_server" {
 
   user_data = templatefile("${path.module}/cloud-init/karon-server.sh.tftpl", {
     karon_version     = var.karon_version
+    karon_image_tag   = trimprefix(var.karon_version, "v")
     karon_api_key     = random_password.karon_api_key.result
     postgres_password = random_password.postgres_password.result
     aws_region        = var.aws_region

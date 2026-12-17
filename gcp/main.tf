@@ -32,9 +32,10 @@ resource "google_project_iam_member" "fn_viewer" {
 
 # Real Google Cloud Run service (discovered agentlessly via GCE metadata OAuth2 token!)
 resource "google_cloud_run_v2_service" "catalog_api" {
-  name     = "karon-lab-catalog-api"
-  location = var.gcp_region
-  ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  name                = "karon-lab-catalog-api"
+  location            = var.gcp_region
+  ingress             = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  deletion_protection = false
 
   template {
     containers {
@@ -108,15 +109,32 @@ resource "google_compute_instance" "target_gce" {
       KARON_INTERVAL="30s" \
       sh
 
-    # Also run Karon's agentless GCP Cloud Run / Cloud Functions collector using GCE Metadata OAuth2 token!
-    KARON_API_KEY="${var.karon_api_key}" /usr/local/bin/karon-agent --once \
-      --server "${var.karon_server_url}" \
-      --gcp-project "${var.gcp_project}" \
-      --gcp-region "${var.gcp_region}" \
-      --gcp-only \
-      --app "gcp-serverless-fleet" \
-      --env "prod" \
-      --team "gcp-platform" || true
+    # Also run Karon's agentless GCP Cloud Run / Cloud Functions collector every 2m using GCE Metadata OAuth2 token!
+    cat >/etc/systemd/system/karon-gcp-serverless.service <<'GSVC'
+    [Unit]
+    Description=Karon Agentless GCP Cloud Run & Functions Collector
+    After=network-online.target
+
+    [Service]
+    Type=oneshot
+    Environment=KARON_API_KEY=${var.karon_api_key}
+    ExecStart=/usr/local/bin/karon-agent --once --server ${var.karon_server_url} --gcp-project ${var.gcp_project} --gcp-region ${var.gcp_region} --gcp-only --app gcp-serverless-fleet --env prod --team gcp-platform
+    GSVC
+
+    cat >/etc/systemd/system/karon-gcp-serverless.timer <<'GTMR'
+    [Unit]
+    Description=Run Karon GCP serverless discovery every 2 minutes
+
+    [Timer]
+    OnBootSec=20s
+    OnUnitActiveSec=2m
+
+    [Install]
+    WantedBy=timers.target
+    GTMR
+
+    systemctl daemon-reload
+    systemctl enable --now karon-gcp-serverless.timer
   EOF
 
   depends_on = [google_project_service.apis, google_cloud_run_v2_service.catalog_api]

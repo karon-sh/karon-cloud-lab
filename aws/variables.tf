@@ -44,3 +44,9 @@ variable "enable_aws_lambda" {
   type        = bool
   default     = true
 }
+
+variable "enable_mainframe" {
+  description = "Spin up a real IBM Z (linux/s390x) compiled GnuCOBOL ELF + z/OSMF LPAR lab target"
+  type        = bool
+  default     = true
+}

@@ -73,7 +73,7 @@ helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon \
   -n karon-system \
   --set server.enabled=false \
   --set agent.enabled=true \
-  --set agent.image.tag="${karon_version}" \
+  --set agent.image.tag="${karon_image_tag}" \
   --set agent.serverUrl="${karon_server_url}" \
   --set agent.existingAuthSecret="karon-agent-auth" \
   --set agent.interval="30s" \

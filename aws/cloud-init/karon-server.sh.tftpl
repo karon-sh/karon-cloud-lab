@@ -27,7 +27,7 @@ services:
       retries: 20
 
   karon-server:
-    image: ghcr.io/karon-sh/karon-server:${karon_version}
+    image: ghcr.io/karon-sh/karon-server:${karon_image_tag}
     restart: unless-stopped
     depends_on:
       postgres:
