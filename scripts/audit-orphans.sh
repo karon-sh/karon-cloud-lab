@@ -39,14 +39,37 @@ if [ "$CLOUD" = "aws" ]; then
     echo "WARNING: ${LEAKS} resource group(s) still present!" >&2
     exit 1
   fi
-  echo "==> AWS is 100% CLEAN ($0/hr idle)!"
+  echo "==> AWS is 100% CLEAN (\$0/hr idle)!"
 elif [ "$CLOUD" = "gcp" ]; then
   PROJECT="${GCP_PROJECT:?Set GCP_PROJECT}"
   REGION="${GCP_REGION:-europe-west2}"
   echo "==> Auditing GCP (${PROJECT} / ${REGION}) for leftover karon-lab resources..."
-  gcloud compute instances list --project="$PROJECT" --filter="name~karon-lab"
-  gcloud run services list --project="$PROJECT" --region="$REGION" --filter="metadata.name~karon-lab"
-  gcloud container clusters list --project="$PROJECT" --filter="name~karon-lab"
+  TOKEN="$(gcloud auth application-default print-access-token 2>/dev/null || gcloud auth print-access-token 2>/dev/null || true)"
+  if [ -z "$TOKEN" ]; then
+    echo "ERROR: No GCP credentials available (run 'gcloud auth application-default login' or 'gcloud auth login')." >&2
+    exit 1
+  fi
+  GCE="$(curl -fsS -H "Authorization: Bearer $TOKEN" "https://compute.googleapis.com/compute/v1/projects/${PROJECT}/aggregated/instances" | jq -r '[.items[].instances[]? | select(.name | test("karon-lab")) | .name] | join(" ")')"
+  DISKS="$(curl -fsS -H "Authorization: Bearer $TOKEN" "https://compute.googleapis.com/compute/v1/projects/${PROJECT}/aggregated/disks" | jq -r '[.items[].disks[]? | select(.name | test("karon-lab")) | .name] | join(" ")')"
+  GKE="$(curl -fsS -H "Authorization: Bearer $TOKEN" "https://container.googleapis.com/v1/projects/${PROJECT}/locations/-/clusters" | jq -r '[.clusters[]? | select(.name | test("karon-lab")) | .name] | join(" ")')"
+  RUN="$(curl -fsS -H "Authorization: Bearer $TOKEN" "https://run.googleapis.com/v2/projects/${PROJECT}/locations/${REGION}/services" | jq -r '[.services[]? | select(.name | test("karon-lab")) | .name] | join(" ")')"
+
+  LEAKS=0
+  for item in "GCE:$GCE" "Disks:$DISKS" "GKE:$GKE" "CloudRun:$RUN"; do
+    KEY="${item%%:*}"
+    VAL="${item#*:}"
+    if [ -n "$VAL" ]; then
+      echo "  [LEAK] ${KEY}: ${VAL}"
+      LEAKS=$((LEAKS + 1))
+    else
+      echo "  [CLEAN] ${KEY}: 0"
+    fi
+  done
+  if [ "$LEAKS" -gt 0 ]; then
+    echo "WARNING: ${LEAKS} GCP resource group(s) still present!" >&2
+    exit 1
+  fi
+  echo "==> GCP is 100% CLEAN (\$0/hr idle)!"
 else
   echo "Usage: $0 <aws|gcp>" >&2
   exit 1
