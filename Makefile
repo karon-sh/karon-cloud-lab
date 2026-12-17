@@ -99,7 +99,7 @@ deploy-gke:
 	@if [ -z "$(GCP_PROJECT)" ]; then echo "ERROR: pass GCP_PROJECT=<your-project-id>"; exit 1; fi
 	@SERVER_URL="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_server_url 2>/dev/null || echo '$(KARON_SERVER_URL)')"; \
 	API_KEY="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_api_key 2>/dev/null || echo '$(KARON_API_KEY)')"; \
-	bash ./scripts/deploy-gke.sh "$(GCP_PROJECT)" "$(GCP_REGION)-a" "karon-lab-gke" "$$SERVER_URL" "$$API_KEY" "1.2.0"
+	bash ./scripts/deploy-gke.sh "$(GCP_PROJECT)" "$(GCP_REGION)-a" "karon-lab-gke" "$$SERVER_URL" "$$API_KEY" "1.2.1"
 
 sync-aws-peers:
 	@MY_IP="$$(curl -fsSL https://checkip.amazonaws.com | tr -d '\r\n')"; \

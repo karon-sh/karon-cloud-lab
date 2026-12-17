@@ -28,7 +28,7 @@ variable "karon_api_key" {
 variable "karon_version" {
   description = "Published Karon release tag"
   type        = string
-  default     = "v1.2.0"
+  default     = "v1.2.1"
 }
 
 variable "enable_gke" {
