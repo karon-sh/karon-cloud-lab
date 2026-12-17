@@ -16,9 +16,9 @@ variable "extra_agent_cidrs" {
 }
 
 variable "karon_version" {
-  description = "Published Karon release tag / container tag to test (e.g. v1.2.1 or latest)"
+  description = "Published Karon release tag / container tag to test (e.g. v2.0.0 or latest)"
   type        = string
-  default     = "v1.2.1"
+  default     = "v2.0.0"
 }
 
 variable "enable_rhel_target" {

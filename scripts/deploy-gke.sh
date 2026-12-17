@@ -8,7 +8,7 @@ ZONE="${2:-europe-west2-a}"
 CLUSTER="${3:-karon-lab-gke}"
 SERVER_URL="${4:?Missing karon-server-url}"
 API_KEY="${5:?Missing karon-api-key}"
-IMAGE_TAG="${6:-1.2.0}"
+IMAGE_TAG="${6:-2.0.0}"
 
 TOKEN="$(gcloud auth application-default print-access-token)"
 
@@ -94,6 +94,15 @@ spec:
               JS
               cd /app && exec node /app/server.js
           ports: [{ containerPort: 8080 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gke-checkout-node
+  namespace: gcp-retail
+spec:
+  selector: { app: gke-checkout-node }
+  ports: [{ port: 8080, targetPort: 8080 }]
 ---
 apiVersion: apps/v1
 kind: Deployment

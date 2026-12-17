@@ -175,6 +175,42 @@ resource "azurerm_linux_virtual_machine" "target_az" {
     systemctl daemon-reload
     systemctl enable --now azure-store-api
 
+    # v2.0.0 AI / LLM Shadow AI & CycloneDX 1.5 ML-BOM Verification Workloads (zero extra VM cost!)
+    # 1. Real Ollama binary listening on 0.0.0.0:11434 (proves ollama runtime + shadow-ai-exposed check)
+    curl -fsSL https://ollama.com/install.sh | sh || true
+    if [ -x /usr/local/bin/ollama ]; then
+      mkdir -p /etc/systemd/system/ollama.service.d
+      printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n' >/etc/systemd/system/ollama.service.d/override.conf
+      systemctl daemon-reload
+      systemctl enable --now ollama || true
+    fi
+
+    # 2. Lightweight Python vLLM OpenAI-compatible inference stub + unsafe pickle model weights
+    #    Proves: vllm runtime, HuggingFace CycloneDX 1.5 ML-BOM (pkg:huggingface/meta-llama/Llama-3.1-8B-Instruct),
+    #            shadow-ai-exposed (:8000), and unsafe-ml-pickle (fraud_weights.pkl)!
+    mkdir -p /opt/ai-inference/vllm/entrypoints/openai
+    touch /opt/ai-inference/vllm/__init__.py /opt/ai-inference/vllm/entrypoints/__init__.py /opt/ai-inference/vllm/entrypoints/openai/__init__.py
+    printf 'mock-pickle-weights-v1\n' >/opt/ai-inference/fraud_weights.pkl
+    cat >/opt/ai-inference/vllm/entrypoints/openai/api_server.py <<'PY'
+    import http.server, sys
+    http.server.HTTPServer(("0.0.0.0", 8000), http.server.SimpleHTTPRequestHandler).serve_forever()
+    PY
+
+    cat >/etc/systemd/system/shadow-vllm-inference.service <<'AISVC'
+    [Unit]
+    Description=Karon Lab Shadow AI vLLM Inference Workload
+    After=network-online.target
+    [Service]
+    WorkingDirectory=/opt/ai-inference
+    Environment=PYTHONPATH=/opt/ai-inference
+    ExecStart=/usr/bin/python3 -m vllm.entrypoints.openai.api_server --model meta-llama/Llama-3.1-8B-Instruct --port 8000
+    Restart=always
+    [Install]
+    WantedBy=multi-user.target
+    AISVC
+    systemctl daemon-reload
+    systemctl enable --now shadow-vllm-inference
+
     # Install real karon-agent via https://karon.sh/install.sh reporting to central AWS karon-server
     curl -fsSL https://karon.sh/install.sh | \
       KARON_VERSION="${var.karon_version}" \
@@ -186,15 +222,43 @@ resource "azurerm_linux_virtual_machine" "target_az" {
       KARON_INTERVAL="30s" \
       sh
 
-    # Also run Karon's agentless Azure Functions collector every 2m using Azure IMDS Managed Identity!
+    cat >/etc/karon/agent.yaml <<YAML
+    server_url: "${var.karon_server_url}"
+    api_key: "${var.karon_api_key}"
+    interval: 30s
+    app:
+      name: "azure-store-api"
+      environment: "prod"
+      team: "azure-retail"
+      criticality: "tier-1"
+    scan:
+      scan_os_packages: true
+      scan_served_dirs: true
+      scan_tls_certs: true
+      use_syft: true
+      max_sbom_dirs: 25
+    app_mappings:
+      - path_prefix: "/opt/azure-store-api"
+        app_name: "azure-store-api"
+      - path_prefix: "/opt/ai-inference"
+        app_name: "shadow-vllm-inference"
+      - cmd_contains: "ollama"
+        app_name: "shadow-ollama-llm"
+    YAML
+    chown root:karon /etc/karon/agent.yaml
+    chmod 0640 /etc/karon/agent.yaml
+    systemctl restart karon-agent
+
+    # Also run Karon's agentless Azure Functions + Managed PaaS collector every 2m using Azure IMDS Managed Identity!
     cat >/etc/systemd/system/karon-azure-fn.service <<'ASVC'
     [Unit]
-    Description=Karon Agentless Azure Functions Collector
+    Description=Karon Agentless Azure Functions & PaaS Collector
     After=network-online.target
+
     [Service]
     Type=oneshot
     Environment=KARON_API_KEY=${var.karon_api_key}
-    ExecStart=/usr/local/bin/karon-agent --once --server ${var.karon_server_url} --azure-subscription ${var.azure_subscription_id} --azure-only --app azure-serverless-fleet --env prod --team azure-platform
+    ExecStart=/usr/local/bin/karon-agent --once --server ${var.karon_server_url} --azure-subscription ${var.azure_subscription_id} --azure-paas ${var.azure_subscription_id} --azure-only --app azure-serverless-fleet --env prod --team azure-platform
     ASVC
 
     cat >/etc/systemd/system/karon-azure-fn.timer <<'ATMR'

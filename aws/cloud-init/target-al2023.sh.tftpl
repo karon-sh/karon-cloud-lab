@@ -2,10 +2,19 @@
 set -euxo pipefail
 exec > >(tee /var/log/karon-target-al2023.log) 2>&1
 
-dnf install -y java-17-amazon-corretto-devel
+dnf install -y java-17-amazon-corretto-devel zip
 
 # Real running Java HTTP process + real pom.xml containing Log4Shell (CISA KEV!) & Spring4Shell
-mkdir -p /opt/payments-jvm
+# Plus a real log4j-core-2.14.1.jar actively mapped & held open by the live JVM so Karon v2.0.0
+# passively verifies IN-MEMORY LOADED reachability (/proc/<pid>/maps & /proc/<pid>/fd) -> CONFIRMED LOADED!
+mkdir -p /opt/payments-jvm/lib /tmp/log4j-stub/META-INF
+cat >/tmp/log4j-stub/META-INF/MANIFEST.MF <<'EOF'
+Manifest-Version: 1.0
+Implementation-Title: Apache Log4j Core
+Implementation-Version: 2.14.1
+EOF
+(cd /tmp/log4j-stub && zip -q /opt/payments-jvm/lib/log4j-core-2.14.1.jar META-INF/MANIFEST.MF)
+
 cat >/opt/payments-jvm/pom.xml <<'EOF'
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -37,9 +46,13 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.zip.ZipFile;
 
 public class PaymentsApp {
+  private static ZipFile loadedLog4j;
   public static void main(String[] args) throws Exception {
+    // Keep log4j-core-2.14.1.jar open/mapped in JVM memory so /proc/<pid>/maps & /proc/<pid>/fd prove reachability
+    loadedLog4j = new ZipFile("/opt/payments-jvm/lib/log4j-core-2.14.1.jar");
     String upstream = System.getenv().getOrDefault("UPSTREAM_HOST", "127.0.0.1");
     new Thread(() -> {
       while (true) {
@@ -53,7 +66,7 @@ public class PaymentsApp {
 
     HttpServer server = HttpServer.create(new InetSocketAddress(8090), 0);
     server.createContext("/health", ex -> {
-      byte[] body = "{\"service\":\"payments-jvm\",\"ok\":true}".getBytes();
+      byte[] body = ("{\"service\":\"payments-jvm\",\"loaded_jar\":\"" + loadedLog4j.getName() + "\",\"ok\":true}").getBytes();
       ex.sendResponseHeaders(200, body.length);
       try (OutputStream os = ex.getResponseBody()) { os.write(body); }
     });
@@ -72,7 +85,7 @@ After=network-online.target
 [Service]
 WorkingDirectory=/opt/payments-jvm
 Environment=UPSTREAM_HOST=${upstream_host}
-ExecStart=/usr/bin/java -Xmx128m -cp /opt/payments-jvm PaymentsApp
+ExecStart=/usr/bin/java -Xmx128m -cp /opt/payments-jvm:/opt/payments-jvm/lib/log4j-core-2.14.1.jar PaymentsApp
 Restart=always
 
 [Install]

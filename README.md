@@ -4,7 +4,7 @@
 [![Karon Core](https://img.shields.io/badge/Karon_Repo-karon--sh%2Fkaron-06b6d4.svg)](https://github.com/karon-sh/karon)
 [![OpenTofu](https://img.shields.io/badge/IaC-OpenTofu-ffda18.svg)](https://opentofu.org/)
 
-On-command **tear-up → verify → tear-down** OpenTofu lab that proves **[Karon](https://karon.sh)** (`v1.2.0`+ published installers, static binaries, Docker images, and OCI Helm chart) running **for real** against segregated **AWS + GCP + Managed GKE + Azure + Windows Server IIS + RHEL 9 SELinux + IBM Z (`s390x`) COBOL + IBM z/OSMF + Top-10 Polyglot Languages** infrastructure — with **zero seeded demo data (`KARON_SEED_DEMO=false`)**.
+On-command **tear-up → verify → tear-down** OpenTofu lab that proves **[Karon](https://karon.sh)** (`v2.0.0` published installers, static binaries, Docker images, and OCI Helm chart) running **for real** against segregated **AWS + GCP + Managed GKE + Azure + Windows Server IIS + RHEL 9 SELinux + IBM Z (`s390x`) COBOL + IBM z/OSMF + Backend Brokers (Kafka, Elasticsearch, HAProxy, Memcached) + AI/LLM Shadow AI (Ollama, vLLM ML-BOM, unsafe pickle weights) + In-Memory Loaded Reachability + Managed Cloud PaaS + Top-10 Polyglot Languages** infrastructure — with **zero seeded demo data (`KARON_SEED_DEMO=false`)**.
 
 > **Why this repo exists:** Static claims are cheap. Anyone can clone this repository, spin up 15 real hosts across 3 clouds + emulated IBM Z `s390x` in ~5 minutes for **~$0.25**, watch live production telemetry stream into a single central `karon-server`, and destroy everything cleanly back to **$0.00/hr**.
 
@@ -32,18 +32,18 @@ Every screenshot below was captured directly from this OpenTofu stack running li
 
 | Cloud / Stack | Target Resource | Real Workloads & Karon Mechanisms Tested |
 |---|---|---|
-| **AWS** (`eu-west-2`) | `karon-lab-server` (`t3.small`) | `ghcr.io/karon-sh/karon-server` + **PostgreSQL 16** + **Anchore Grype** + OSV.dev + CISA KEV + EPSS (`KARON_SEED_DEMO=false`) |
-| **AWS** | `karon-lab-ubuntu-checkout` | `karon.sh/install.sh` (`User=karon` hardened systemd), Node 18 EOL, Python 3.12, **Nginx HTTPS cert expiring in 10 days**, live TCP edge to Postgres |
-| **AWS** | `karon-lab-al2023-payments-jvm` | Amazon Linux 2023, OpenJDK 17 + Maven `pom.xml` (**3 live CISA KEVs**: `CVE-2021-44228` Log4Shell, `CVE-2021-45046`, `CVE-2022-22965` Spring4Shell) |
+| **AWS** (`eu-west-2`) | `karon-lab-server` (`t3.small`) | `ghcr.io/karon-sh/karon-server:2.0.0` + **PostgreSQL 16** + **Anchore Grype** + OSV.dev + CISA KEV + EPSS + **24h Live EOL Sync** + **1-Click mTLS Enrollment CA** (`KARON_SEED_DEMO=false`) |
+| **AWS** | `karon-lab-ubuntu-checkout` | `karon.sh/install.sh` (`User=karon` hardened systemd), Node 18 EOL, Python 3.12, **Nginx HTTPS cert expiring in 10 days**, live TCP edge to Postgres, + **`make trigger-drift`** for live **SBOM Drift Diff** |
+| **AWS** | `karon-lab-al2023-payments-jvm` | Amazon Linux 2023, OpenJDK 17 + Maven `pom.xml` + **actively mapped `log4j-core-2.14.1.jar`** (**3 live CISA KEVs** + **`CONFIRMED LOADED`** in-memory reachability + #1 in **Top-3 Fixes Impact Simulator**) |
 | **AWS** | `karon-lab-rhel9-core-erp` | Red Hat Enterprise Linux 9 (**SELinux Enforcing**), RPM OS SBOM, Python 3.9 EOL, zero SELinux denials |
 | **AWS** | `karon-lab-win2022-iis` | Windows Server 2022 + IIS (`StorePOSGateway`), bootstrapped via `https://karon.sh/install.ps1` (`w3wp.exe` + Scheduled Task) |
-| **AWS** | `karon-lab-k3s-cluster` | Real k3s Kubernetes + published OCI Helm chart `oci://ghcr.io/karon-sh/charts/karon` DaemonSet pod auto-attribution |
-| **AWS** | 2 real AWS Lambdas | Node 20 (`karon-lab-orders-node-*`) + Python 3.12 (`karon-lab-billing-py-*`) via agentless `--aws-lambda-only` |
+| **AWS** | `karon-lab-k3s-cluster` | Real k3s Kubernetes + published OCI Helm chart `2.0.0` DaemonSet: **K8s `/version` EOL**, **`Service`/`Endpoints` topology**, + unpinned **`nginx:latest`** (`mutable-image-tag` + Policy #8) |
+| **AWS** | 2 real AWS Lambdas + PaaS | Node 20 + Python 3.12 via agentless `--aws-lambda-only --aws-paas` (Lambda + RDS/MSK/ElastiCache/EKS read-only IAM) |
 | **AWS (IBM Z)** | `karon-lab-ibm-z-mainframe` | Real `linux/s390x` QEMU container running published `karon-agent-linux-s390x` + compiled `s390x` **GnuCOBOL ELF** (`ledger-daemon` → `libcob.so.4`, backdated 5.3 yrs) + **IBM z/OSMF REST API** (`LPAR-EMU-Z15`: z/OS 2.4 EOL, CICS 5.5, Enterprise COBOL 6.2, Db2 12.1, MQ 9.3, Liberty) |
-| **AWS (Polyglot)** | `karon-lab-polyglot-fleet` | Single shared VM (`app_mappings`) running real **Rust 1.75 (Axum)**, **PHP 8.3 (Laravel)**, **Ruby 3.2 (Rails)**, **Elixir/BEAM (Phoenix)**, **C++ 13 (Conan)**, **Kotlin (Ktor)**, **Scala (Akka)**, **Linux .NET 8**, **Apache 2.4 + Static SPA/CDN** (`jQuery 3.4.1`, `Axios 0.21.1`, `Lodash 4.17.15`, `AngularJS 1.7.8`), **Redis**, **PostgreSQL**, plus zero-dependency **`scripts/karon-legacy-probe.sh`** |
-| **GCP** (`europe-west2`) | `karon-lab-gcp-catalog-vm` + Cloud Run | Debian 12 GCE VM (`karon.sh/install.sh`) + agentless Cloud Run discovery (`karon-lab-catalog-api`) via GCE Metadata OAuth2 token |
-| **GCP (Managed K8s)** | `karon-lab-gke` (zonal, free control plane) | Real **Managed GKE** (`Container-Optimized OS`) + `oci://ghcr.io/karon-sh/charts/karon` DaemonSet (`scripts/deploy-gke.sh`) streaming into AWS `karon-server` |
-| **Azure** (`ukwest`) | `karon-lab-azure-store-vm` | Ubuntu 24.04 (`Standard_D2as_v7`) + System-Assigned Managed Identity (`Reader` role) for zero-credential agentless Azure IMDS discovery |
+| **AWS (Polyglot & Brokers)** | `karon-lab-polyglot-fleet` | Single shared VM (`app_mappings` + **`--net-conntrack`**) running **Rust**, **PHP**, **Ruby**, **Elixir/BEAM**, **C++**, **Kotlin**, **Scala**, **Linux .NET 8**, **Apache SPA/CDN**, **Redis**, **PostgreSQL**, **Memcached**, **HAProxy**, **Apache Kafka 3.5.1** (`kafka-plaintext` + EOL), **Elasticsearch 7.17.10** (`search-unauthenticated` + EOL), + **`karon-legacy-probe.sh`** |
+| **GCP** (`europe-west2`) | `karon-lab-gcp-catalog-vm` + Cloud Run | Debian 12 GCE VM (`karon.sh/install.sh`) + agentless Cloud Run & Managed PaaS collector (`--gcp-paas`: Cloud SQL / Memorystore / GKE versions) |
+| **GCP (Managed K8s)** | `karon-lab-gke` (zonal, free control plane) | Real **Managed GKE** (`Container-Optimized OS`) + `oci://ghcr.io/karon-sh/charts/karon` `2.0.0` DaemonSet (`scripts/deploy-gke.sh`) + K8s `Service` topology & `/version` EOL |
+| **Azure** (`ukwest`) | `karon-lab-azure-store-vm` | Ubuntu 24.04 (`Standard_D2as_v7`) + Managed Identity (`--azure-paas`), **Real Ollama (`:11434`)** + **vLLM (`meta-llama/Llama-3.1-8B-Instruct` CycloneDX 1.5 ML-BOM)** + **`fraud_weights.pkl`** (`shadow-ai-exposed` & `unsafe-ml-pickle`) |
 
 ![Multi-Cloud and Mainframe Hosts Inventory](./docs/screenshots/hosts-triple-cloud.png)
 

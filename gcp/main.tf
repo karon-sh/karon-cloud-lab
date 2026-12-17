@@ -30,6 +30,24 @@ resource "google_project_iam_member" "fn_viewer" {
   member  = "serviceAccount:${google_service_account.karon_ro.email}"
 }
 
+resource "google_project_iam_member" "sql_viewer" {
+  project = var.gcp_project
+  role    = "roles/cloudsql.viewer"
+  member  = "serviceAccount:${google_service_account.karon_ro.email}"
+}
+
+resource "google_project_iam_member" "redis_viewer" {
+  project = var.gcp_project
+  role    = "roles/redis.viewer"
+  member  = "serviceAccount:${google_service_account.karon_ro.email}"
+}
+
+resource "google_project_iam_member" "gke_viewer" {
+  project = var.gcp_project
+  role    = "roles/container.viewer"
+  member  = "serviceAccount:${google_service_account.karon_ro.email}"
+}
+
 # Real Google Cloud Run service (discovered agentlessly via GCE metadata OAuth2 token!)
 resource "google_cloud_run_v2_service" "catalog_api" {
   name                = "karon-lab-catalog-api"
@@ -118,7 +136,7 @@ resource "google_compute_instance" "target_gce" {
     [Service]
     Type=oneshot
     Environment=KARON_API_KEY=${var.karon_api_key}
-    ExecStart=/usr/local/bin/karon-agent --once --server ${var.karon_server_url} --gcp-project ${var.gcp_project} --gcp-region ${var.gcp_region} --gcp-only --app gcp-serverless-fleet --env prod --team gcp-platform
+    ExecStart=/usr/local/bin/karon-agent --once --server ${var.karon_server_url} --gcp-project ${var.gcp_project} --gcp-region ${var.gcp_region} --gcp-paas ${var.gcp_project} --gcp-only --app gcp-serverless-fleet --env prod --team gcp-platform
     GSVC
 
     cat >/etc/systemd/system/karon-gcp-serverless.timer <<'GTMR'

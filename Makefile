@@ -2,7 +2,7 @@ AWS_PROFILE ?= karon-lab
 AWS_REGION  ?= eu-west-2
 GCP_REGION  ?= europe-west2
 
-.PHONY: up-aws plan-aws verify-aws down-aws outputs-aws audit-orphans-aws up-gcp deploy-gke down-gcp audit-orphans-gcp up-azure-infra sync-aws-peers up-azure down-azure
+.PHONY: up-aws plan-aws verify-aws trigger-drift down-aws outputs-aws audit-orphans-aws up-gcp deploy-gke down-gcp audit-orphans-gcp up-azure-infra sync-aws-peers up-azure down-azure
 
 detect-ip:
 	@curl -fsSL https://checkip.amazonaws.com | tr -d '\r\n'
@@ -32,6 +32,12 @@ verify-aws:
 	@URL="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_console_url)"; \
 	API_KEY="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_api_key)"; \
 	./scripts/verify-cloud.sh "$$URL" "$$API_KEY"
+
+trigger-drift:
+	@IP="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -json targets | jq -r '.ubuntu_2404')"; \
+	URL="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_console_url)"; \
+	API_KEY="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_api_key)"; \
+	bash ./scripts/trigger-drift.sh "$$IP" "$$URL" "$$API_KEY"
 
 down-aws:
 	@MY_IP="$$(curl -fsSL https://checkip.amazonaws.com 2>/dev/null | tr -d '\r\n' || echo 127.0.0.1)"; \
@@ -99,7 +105,7 @@ deploy-gke:
 	@if [ -z "$(GCP_PROJECT)" ]; then echo "ERROR: pass GCP_PROJECT=<your-project-id>"; exit 1; fi
 	@SERVER_URL="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_server_url 2>/dev/null || echo '$(KARON_SERVER_URL)')"; \
 	API_KEY="$$(AWS_PROFILE=$(AWS_PROFILE) tofu -chdir=aws output -raw karon_api_key 2>/dev/null || echo '$(KARON_API_KEY)')"; \
-	bash ./scripts/deploy-gke.sh "$(GCP_PROJECT)" "$(GCP_REGION)-a" "karon-lab-gke" "$$SERVER_URL" "$$API_KEY" "1.2.1"
+	bash ./scripts/deploy-gke.sh "$(GCP_PROJECT)" "$(GCP_REGION)-a" "karon-lab-gke" "$$SERVER_URL" "$$API_KEY" "2.0.0"
 
 sync-aws-peers:
 	@MY_IP="$$(curl -fsSL https://checkip.amazonaws.com | tr -d '\r\n')"; \

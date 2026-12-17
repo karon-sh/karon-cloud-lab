@@ -76,14 +76,22 @@ resource "aws_iam_role" "lambda_collector" {
 
 resource "aws_iam_role_policy" "lambda_collector_ro" {
   count = var.enable_aws_lambda ? 1 : 0
-  name  = "karon-lambda-readonly"
+  name  = "karon-lambda-paas-readonly"
   role  = aws_iam_role.lambda_collector[0].id
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = ["lambda:ListFunctions", "lambda:ListTags"]
+      Effect = "Allow"
+      Action = [
+        "lambda:ListFunctions",
+        "lambda:ListTags",
+        "rds:DescribeDBInstances",
+        "kafka:ListClusters",
+        "elasticache:DescribeCacheClusters",
+        "eks:ListClusters",
+        "eks:DescribeCluster",
+      ]
       Resource = "*"
     }]
   })

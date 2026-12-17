@@ -57,8 +57,28 @@ echo "--- Discovered Real Hosts & OS ---"
 curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/hosts" | jq -r '.[] | "  • \(.hostname) | \(.os) \(.platform) \(.platform_version) (\(.arch)) | runtimes=\((.runtimes // []) | length)"'
 
 echo ""
-echo "--- Top Vulnerabilities (Real OSV + Grype + CISA KEV) ---"
-curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/vulnerabilities" | jq -r '.[0:15][] | "  • \(.id) [\(.severity)] kev=\(.in_kev // false) pkg=\(.package_name)@\(.package_version)"'
+echo "--- Top Vulnerabilities (Real OSV + Grype + CISA KEV + In-Memory Loaded) ---"
+curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/vulnerabilities" | jq -r '.[0:15][] | "  • \(.id) [\(.severity)] kev=\(.is_kev // false) loaded=\(.confirmed_loaded // false) apps=\(.affected_apps // 0)"'
+
+echo ""
+echo "--- v2.0.0 Confirmed Loaded in Memory (Passive /proc/maps & /proc/fd) ---"
+curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/vulnerabilities?severity=LOADED" | jq -r '.[] | "  • [CONFIRMED LOADED] \(.id) [\(.severity)] kev=\(.is_kev // false) -> \([.blast_radius[] | select(.loaded_in_memory) | "\(.app_name):\(.package_name)@\(.installed_version)"] | join(", "))"'
+
+echo ""
+echo "--- v2.0.0 Top-3 Fixes Blast-Radius Impact Simulator ---"
+curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/remediation/impact?limit=3" | jq -r '"  Headline: \(.summary.headline)", (.top_fixes[] | "  • #\(.rank) \(.package_name) (\(.ecosystem)) -> \(.recommended_version // "latest") | -KEVs:\(.kev_eliminated) -CVEs:\(.cves_eliminated) loaded:\(.confirmed_loaded_eliminated) paths_broken:\(.attack_paths_broken)")'
+
+echo ""
+echo "--- v2.0.0 Runtime Hardening Checks (Backend, AI, Supply Chain) ---"
+curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/posture" | jq -r '(.check_counts // {}) | to_entries[] | "  • \(.key): \(.value)"'
+
+echo ""
+echo "--- v2.0.0 CycloneDX 1.5 ML-BOM (AI/LLM Models) ---"
+curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/components?limit=2000" | jq -r '.[] | select(.type == "machine-learning-model") | "  • \(.app_name): \(.name) (\(.purl)) loaded=\(.loaded_in_memory // false)"'
+
+echo ""
+echo "--- v2.0.0 Backend / AI / K8s Control-Plane Runtimes ---"
+curl -fsS "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/runtimes" | jq -r '.[] | select(.runtime | test("kafka|elasticsearch|opensearch|rabbitmq|haproxy|memcached|ollama|vllm|kubernetes|postgres|redis")) | "  • \(.runtime) \(.runtime_version) [eol=\(.eol_status // "unknown")] instances=\(.instance_count)"'
 
 echo ""
 echo "====================================================================="

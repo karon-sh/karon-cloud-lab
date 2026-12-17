@@ -4,11 +4,19 @@ exec > >(tee /var/log/karon-server-bootstrap.log) 2>&1
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y ca-certificates curl jq docker.io docker-compose-v2
+apt-get install -y ca-certificates curl jq openssl docker.io docker-compose-v2
 
 systemctl enable --now docker
 
-mkdir -p /opt/karon-server
+mkdir -p /opt/karon-server/pki
+# Generate ephemeral internal ECDSA CA so v2.0 1-Click Agent mTLS Enrollment works live in the console
+openssl ecparam -name prime256v1 -genkey -noout -out /opt/karon-server/pki/enroll-ca.key
+openssl req -x509 -new -key /opt/karon-server/pki/enroll-ca.key -sha256 -days 30 \
+  -subj "/CN=Karon Cloud Lab Enrollment CA/O=KaronLab" \
+  -out /opt/karon-server/pki/enroll-ca.crt
+chmod 0644 /opt/karon-server/pki/enroll-ca.crt
+chmod 0644 /opt/karon-server/pki/enroll-ca.key
+
 cat >/opt/karon-server/docker-compose.yml <<'EOF'
 services:
   postgres:
@@ -34,12 +42,18 @@ services:
         condition: service_healthy
     ports:
       - "0.0.0.0:8080:8080"
+    volumes:
+      - /opt/karon-server/pki:/etc/karon/pki:ro
     environment:
       KARON_DB: "postgres://karon:${postgres_password}@postgres:5432/karon?sslmode=disable"
       KARON_API_KEY: "${karon_api_key}"
       KARON_SEED_DEMO: "false"
       KARON_ENABLE_GRYPE: "true"
       KARON_CVE_SYNC_INTERVAL: "30m"
+      KARON_EOL_SYNC_INTERVAL: "24h"
+      KARON_ALERT_COOLDOWN: "1h"
+      KARON_ENROLL_CA_CERT: "/etc/karon/pki/enroll-ca.crt"
+      KARON_ENROLL_CA_KEY: "/etc/karon/pki/enroll-ca.key"
 EOF
 
 cd /opt/karon-server
@@ -72,6 +86,7 @@ export KARON_API_KEY="${karon_api_key}"
 /usr/local/bin/karon-agent --once \
   --server "http://127.0.0.1:8080" \
   --aws-region "${aws_region}" \
+  --aws-paas "${aws_region}" \
   --aws-lambda-only \
   --app "aws-serverless-fleet" \
   --env "prod" \

@@ -8,10 +8,10 @@ apt-get install -y --no-install-recommends \
   curl ca-certificates zip \
   rustc g++ php-cli ruby elixir \
   default-jdk-headless \
-  apache2 redis-server postgresql \
+  apache2 redis-server postgresql memcached haproxy \
   dotnet-sdk-8.0
 
-systemctl enable --now redis-server postgresql
+systemctl enable --now redis-server postgresql memcached haproxy
 
 mkdir -p /opt/apps
 
@@ -314,6 +314,43 @@ systemctl enable --now apache2
 systemctl restart apache2
 
 # ==============================================================================
+# 10. BACKEND BROKERS & SEARCH (v2.0.0: Kafka 3.5.1 plaintext + Elasticsearch 7.17.10)
+# ==============================================================================
+mkdir -p /opt/apps/kafka-broker/libs /opt/apps/elasticsearch-logs/lib /tmp/kafka-cls/kafka /tmp/es-cls/org/elasticsearch/bootstrap
+
+cat >/tmp/kafka-cls/kafka/Kafka.java <<'EOF'
+package kafka;
+import java.net.*;
+public class Kafka {
+  public static void main(String[] args) throws Exception {
+    try (ServerSocket ss = new ServerSocket(9092, 16, InetAddress.getByName("0.0.0.0"))) {
+      while (true) { try (Socket s = ss.accept()) {} catch (Exception ignored) {} }
+    }
+  }
+}
+EOF
+javac /tmp/kafka-cls/kafka/Kafka.java
+(cd /tmp/kafka-cls && zip -q /opt/apps/kafka-broker/libs/kafka_2.13-3.5.1.jar kafka/Kafka.class)
+
+cat >/tmp/es-cls/org/elasticsearch/bootstrap/Elasticsearch.java <<'EOF'
+package org.elasticsearch.bootstrap;
+import java.net.*;
+public class Elasticsearch {
+  public static void main(String[] args) throws Exception {
+    try (ServerSocket ss = new ServerSocket(9200, 16, InetAddress.getByName("0.0.0.0"))) {
+      while (true) {
+        try (Socket s = ss.accept()) {
+          s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".getBytes());
+        } catch (Exception ignored) {}
+      }
+    }
+  }
+}
+EOF
+javac /tmp/es-cls/org/elasticsearch/bootstrap/Elasticsearch.java
+(cd /tmp/es-cls && zip -q /opt/apps/elasticsearch-logs/lib/elasticsearch-7.17.10.jar org/elasticsearch/bootstrap/Elasticsearch.class)
+
+# ==============================================================================
 # Start all polyglot workloads as systemd services
 # ==============================================================================
 make_svc() {
@@ -340,6 +377,8 @@ make_svc cpp-pricing-engine /opt/apps/cpp-pricing-engine "/opt/apps/cpp-pricing-
 make_svc kotlin-payments-ktor /opt/apps/kotlin-payments-ktor "/usr/bin/java -cp /opt/apps/kotlin-payments-ktor/lib/kotlin-stdlib-1.9.22.jar:/opt/apps/kotlin-payments-ktor/lib/ktor-server-core-2.3.5.jar:/opt/apps/kotlin-payments-ktor JvmSrv 8095"
 make_svc scala-stream-akka /opt/apps/scala-stream-akka "/usr/bin/java -cp /opt/apps/scala-stream-akka/lib/scala-library-2.13.12.jar:/opt/apps/scala-stream-akka/lib/akka-actor_2.13-2.6.20.jar:/opt/apps/scala-stream-akka JvmSrv 8096"
 make_svc dotnet-inventory-api /opt/apps/dotnet-inventory-api/bin/Release/net8.0 "/usr/bin/dotnet /opt/apps/dotnet-inventory-api/bin/Release/net8.0/dotnet-inventory-api.dll"
+make_svc kafka-events-broker /opt/apps/kafka-broker "/usr/bin/java -Xmx48m -cp /opt/apps/kafka-broker/libs/kafka_2.13-3.5.1.jar kafka.Kafka /opt/apps/kafka-broker/server.properties"
+make_svc elasticsearch-logs /opt/apps/elasticsearch-logs "/usr/bin/java -Xmx48m -cp /opt/apps/elasticsearch-logs/lib/elasticsearch-7.17.10.jar -Expack.security.enabled=false org.elasticsearch.bootstrap.Elasticsearch"
 
 # ==============================================================================
 # Install REAL karon-agent via karon.sh/install.sh + multi-app app_mappings!
@@ -367,9 +406,18 @@ scan:
   scan_os_packages: true
   scan_served_dirs: true
   scan_tls_certs: true
+  net_conntrack: true
   use_syft: true
   max_sbom_dirs: 25
 app_mappings:
+  - path_prefix: "/opt/apps/kafka-broker"
+    app_name: "kafka-events-broker"
+  - path_prefix: "/opt/apps/elasticsearch-logs"
+    app_name: "elasticsearch-logs"
+  - cmd_contains: "memcached"
+    app_name: "core-datastores"
+  - cmd_contains: "haproxy"
+    app_name: "edge-haproxy"
   - path_prefix: "/opt/apps/rust-gateway"
     app_name: "rust-gateway"
   - path_prefix: "/opt/apps/php-cms-laravel"

@@ -40,6 +40,33 @@ spec:
           command: ["sh", "-c", "mkdir -p /app && printf '{\"name\":\"loyalty-api\",\"lockfileVersion\":3,\"packages\":{\"\":{\"name\":\"loyalty-api\"},\"node_modules/lodash\":{\"version\":\"4.17.15\"}}}' >/app/package-lock.json && cd /app && node -e \"require('http').createServer((q,s)=>s.end('ok')).listen(8080)\""]
           ports: [{ containerPort: 8080 }]
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loyalty-node-api
+  namespace: retail-prod
+spec:
+  selector: { app: loyalty-node-api }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-proxy-unpinned
+  namespace: retail-prod
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: edge-proxy-unpinned }
+  template:
+    metadata:
+      labels: { app: edge-proxy-unpinned, team: platform-k8s }
+    spec:
+      containers:
+        - name: proxy
+          image: nginx:latest
+          ports: [{ containerPort: 80 }]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
