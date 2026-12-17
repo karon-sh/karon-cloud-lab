@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euxo pipefail
+exec > >(tee /var/log/karon-target-rhel9.log) 2>&1
+
+echo "==> SELinux mode: $(getenforce || true)"
+dnf install -y python3
+
+mkdir -p /opt/core-erp
+cat >/opt/core-erp/requirements.txt <<'EOF'
+Django==3.2.12
+cryptography==39.0.0
+psycopg2-binary==2.9.5
+EOF
+
+cat >/opt/core-erp/erp.py <<'EOF'
+import http.server, socket, threading, time, os
+
+pg_host = os.environ.get("PG_HOST", "127.0.0.1")
+def db_ping():
+    while True:
+        try:
+            s = socket.create_connection((pg_host, 5432), timeout=5)
+            time.sleep(45)
+            s.close()
+        except Exception:
+            time.sleep(5)
+
+threading.Thread(target=db_ping, daemon=True).start()
+http.server.HTTPServer(("0.0.0.0", 8095), http.server.SimpleHTTPRequestHandler).serve_forever()
+EOF
+
+cat >/etc/systemd/system/core-erp.service <<EOF
+[Unit]
+Description=Karon Lab RHEL 9 Core ERP Service
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/core-erp
+Environment=PG_HOST=${postgres_host}
+ExecStart=/usr/bin/python3 /opt/core-erp/erp.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now core-erp
+
+# Install REAL karon-agent on RHEL 9 (SELinux Enforcing!) via https://karon.sh/install.sh
+curl -fsSL https://karon.sh/install.sh | \
+  KARON_VERSION="${karon_version}" \
+  KARON_SERVER_URL="${karon_server_url}" \
+  KARON_API_KEY="${karon_api_key}" \
+  KARON_APP_NAME="core-erp-rhel9" \
+  KARON_ENV="prod" \
+  KARON_TEAM="enterprise-core" \
+  KARON_INTERVAL="30s" \
+  sh

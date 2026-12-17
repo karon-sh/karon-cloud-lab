@@ -1,0 +1,94 @@
+#!/bin/bash
+set -euxo pipefail
+exec > >(tee /var/log/karon-target-al2023.log) 2>&1
+
+dnf install -y java-17-amazon-corretto-devel
+
+# Real running Java HTTP process + real pom.xml containing Log4Shell (CISA KEV!) & Spring4Shell
+mkdir -p /opt/payments-jvm
+cat >/opt/payments-jvm/pom.xml <<'EOF'
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>sh.karon.lab</groupId>
+  <artifactId>payments-jvm</artifactId>
+  <version>1.8.2</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-core</artifactId>
+      <version>2.14.1</version>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-beans</artifactId>
+      <version>5.3.17</version>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>2.12.5</version>
+    </dependency>
+  </dependencies>
+</project>
+EOF
+
+cat >/opt/payments-jvm/PaymentsApp.java <<'EOF'
+import com.sun.net.httpserver.HttpServer;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+
+public class PaymentsApp {
+  public static void main(String[] args) throws Exception {
+    String upstream = System.getenv().getOrDefault("UPSTREAM_HOST", "127.0.0.1");
+    new Thread(() -> {
+      while (true) {
+        try (Socket s = new Socket(upstream, 3001)) {
+          Thread.sleep(20000);
+        } catch (Exception ignored) {
+          try { Thread.sleep(5000); } catch (InterruptedException e) {}
+        }
+      }
+    }).start();
+
+    HttpServer server = HttpServer.create(new InetSocketAddress(8090), 0);
+    server.createContext("/health", ex -> {
+      byte[] body = "{\"service\":\"payments-jvm\",\"ok\":true}".getBytes();
+      ex.sendResponseHeaders(200, body.length);
+      try (OutputStream os = ex.getResponseBody()) { os.write(body); }
+    });
+    server.start();
+  }
+}
+EOF
+
+javac /opt/payments-jvm/PaymentsApp.java
+
+cat >/etc/systemd/system/payments-jvm.service <<EOF
+[Unit]
+Description=Karon Lab Payments JVM Service
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/payments-jvm
+Environment=UPSTREAM_HOST=${upstream_host}
+ExecStart=/usr/bin/java -Xmx128m -cp /opt/payments-jvm PaymentsApp
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now payments-jvm
+
+# Install REAL karon-agent via https://karon.sh/install.sh
+curl -fsSL https://karon.sh/install.sh | \
+  KARON_VERSION="${karon_version}" \
+  KARON_SERVER_URL="${karon_server_url}" \
+  KARON_API_KEY="${karon_api_key}" \
+  KARON_APP_NAME="payments-jvm" \
+  KARON_ENV="prod" \
+  KARON_TEAM="payments" \
+  KARON_INTERVAL="30s" \
+  sh

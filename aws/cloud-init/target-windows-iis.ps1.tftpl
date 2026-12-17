@@ -1,0 +1,76 @@
+<powershell>
+$ErrorActionPreference = "Continue"
+Start-Transcript -Path "C:\karon-bootstrap.log" -Append
+
+# 1. Install real Windows IIS + Scripting Tools
+Install-WindowsFeature -Name Web-Server, Web-Scripting-Tools -IncludeManagementTools
+
+Import-Module WebAdministration
+
+# 2. Create real IIS site with real NuGet packages.lock.json
+$SitePath = "C:\inetpub\store-pos"
+New-Item -ItemType Directory -Force -Path $SitePath | Out-Null
+
+@"
+<html><body><h1>Karon Lab - Store POS IIS Gateway</h1></body></html>
+"@ | Set-Content -Path "$SitePath\index.html" -Encoding UTF8
+
+@"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <system.webServer>
+    <defaultDocument>
+      <files><add value="index.html" /></files>
+    </defaultDocument>
+  </system.webServer>
+</configuration>
+"@ | Set-Content -Path "$SitePath\web.config" -Encoding UTF8
+
+@"
+{
+  "version": 1,
+  "dependencies": {
+    "net8.0": {
+      "Newtonsoft.Json": {
+        "type": "Direct",
+        "requested": "[12.0.1, )",
+        "resolved": "12.0.1"
+      },
+      "System.Text.RegularExpressions": {
+        "type": "Direct",
+        "requested": "[4.3.0, )",
+        "resolved": "4.3.0"
+      }
+    }
+  }
+}
+"@ | Set-Content -Path "$SitePath\packages.lock.json" -Encoding UTF8
+
+if (-not (Test-Path "IIS:\AppPools\StorePOSPool")) {
+  New-WebAppPool -Name "StorePOSPool" | Out-Null
+}
+if (-not (Test-Path "IIS:\Sites\StorePOSGateway")) {
+  New-Website -Name "StorePOSGateway" -Port 8088 -PhysicalPath $SitePath -ApplicationPool "StorePOSPool" | Out-Null
+}
+Start-Website -Name "StorePOSGateway"
+
+# Warm up w3wp.exe worker process
+try { Invoke-WebRequest -Uri "http://127.0.0.1:8088/" -UseBasicParsing -TimeoutSec 10 | Out-Null } catch {}
+
+# 3. Install REAL karon-agent via https://karon.sh/install.ps1
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$env:KARON_VERSION    = "${karon_version}"
+$env:KARON_SERVER_URL = "${karon_server_url}"
+$env:KARON_API_KEY    = "${karon_api_key}"
+$env:KARON_APP_NAME   = "store-pos-iis"
+$env:KARON_ENV        = "prod"
+$env:KARON_TEAM       = "store-systems"
+
+$Installer = "C:\Windows\Temp\karon-install.ps1"
+Invoke-WebRequest -Uri "https://karon.sh/install.ps1" -OutFile $Installer -UseBasicParsing
+& $Installer
+
+# Trigger immediate first snapshot submission instead of waiting 1 minute
+Start-ScheduledTask -TaskName "KaronDiscoveryAgent"
+Stop-Transcript
+</powershell>

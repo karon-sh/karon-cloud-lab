@@ -1,0 +1,156 @@
+#!/bin/bash
+set -euxo pipefail
+exec > >(tee /var/log/karon-target-ubuntu.log) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl nodejs python3 nginx openssl
+
+# 1. Real Node.js web service with real vulnerable package-lock.json in /srv/checkout-api
+mkdir -p /srv/checkout-api
+cat >/srv/checkout-api/package.json <<'EOF'
+{
+  "name": "checkout-api",
+  "version": "2.4.1",
+  "main": "server.js",
+  "dependencies": {
+    "lodash": "4.17.15",
+    "axios": "0.21.1",
+    "minimist": "1.2.5"
+  }
+}
+EOF
+
+cat >/srv/checkout-api/package-lock.json <<'EOF'
+{
+  "name": "checkout-api",
+  "version": "2.4.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "checkout-api",
+      "version": "2.4.1",
+      "dependencies": {
+        "lodash": "4.17.15",
+        "axios": "0.21.1",
+        "minimist": "1.2.5"
+      }
+    },
+    "node_modules/lodash": { "version": "4.17.15", "license": "MIT" },
+    "node_modules/axios": { "version": "0.21.1", "license": "MIT" },
+    "node_modules/minimist": { "version": "1.2.5", "license": "MIT" }
+  }
+}
+EOF
+
+cat >/srv/checkout-api/server.js <<'EOF'
+const http = require('http');
+const net = require('net');
+const PG_HOST = process.env.PG_HOST || '127.0.0.1';
+
+// Maintain a live TCP socket to Postgres so Karon's /proc/net/tcp topology crawler maps the real DB edge
+let dbSock;
+function connectDB() {
+  dbSock = net.createConnection({ host: PG_HOST, port: 5432 }, () => {});
+  dbSock.on('error', () => {});
+  dbSock.on('close', () => setTimeout(connectDB, 5000));
+}
+connectDB();
+
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ app: 'checkout-api', status: 'ok' }));
+}).listen(3001, '0.0.0.0');
+EOF
+
+cat >/etc/systemd/system/checkout-api.service <<EOF
+[Unit]
+Description=Karon Lab Checkout Node.js API
+After=network-online.target
+
+[Service]
+WorkingDirectory=/srv/checkout-api
+Environment=PG_HOST=${postgres_host}
+ExecStart=/usr/bin/node /srv/checkout-api/server.js
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# 2. Real Python worker with real vulnerable requirements.txt in /srv/order-worker
+mkdir -p /srv/order-worker
+cat >/srv/order-worker/requirements.txt <<'EOF'
+Flask==2.0.1
+urllib3==1.26.4
+PyYAML==5.3.1
+requests==2.25.1
+EOF
+
+cat >/srv/order-worker/worker.py <<'EOF'
+import http.server, socket, threading, time, os
+
+pg_host = os.environ.get("PG_HOST", "127.0.0.1")
+def hold_db_conn():
+    while True:
+        try:
+            s = socket.create_connection((pg_host, 5432), timeout=5)
+            time.sleep(60)
+            s.close()
+        except Exception:
+            time.sleep(5)
+
+threading.Thread(target=hold_db_conn, daemon=True).start()
+http.server.HTTPServer(("0.0.0.0", 3002), http.server.SimpleHTTPRequestHandler).serve_forever()
+EOF
+
+cat >/etc/systemd/system/order-worker.service <<EOF
+[Unit]
+Description=Karon Lab Python Order Worker
+After=network-online.target
+
+[Service]
+WorkingDirectory=/srv/order-worker
+Environment=PG_HOST=${postgres_host}
+ExecStart=/usr/bin/python3 /srv/order-worker/worker.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# 3. Real Nginx HTTPS with self-signed TLS cert expiring in 10 days (tests TLS Expiry Radar!)
+mkdir -p /etc/nginx/ssl
+openssl req -x509 -nodes -days 10 -newkey rsa:2048 \
+  -keyout /etc/nginx/ssl/checkout.key \
+  -out /etc/nginx/ssl/checkout.crt \
+  -subj "/CN=checkout.lab.karon.sh/O=KaronLab"
+
+cat >/etc/nginx/sites-available/checkout-tls <<'EOF'
+server {
+    listen 443 ssl;
+    server_name checkout.lab.karon.sh;
+    ssl_certificate /etc/nginx/ssl/checkout.crt;
+    ssl_certificate_key /etc/nginx/ssl/checkout.key;
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+    }
+}
+EOF
+ln -sf /etc/nginx/sites-available/checkout-tls /etc/nginx/sites-enabled/checkout-tls
+rm -f /etc/nginx/sites-enabled/default
+
+systemctl daemon-reload
+systemctl enable --now checkout-api order-worker nginx
+
+# 4. Install REAL karon-agent via https://karon.sh/install.sh
+curl -fsSL https://karon.sh/install.sh | \
+  KARON_VERSION="${karon_version}" \
+  KARON_SERVER_URL="${karon_server_url}" \
+  KARON_API_KEY="${karon_api_key}" \
+  KARON_APP_NAME="checkout-api" \
+  KARON_ENV="prod" \
+  KARON_TEAM="retail-digital" \
+  KARON_INTERVAL="30s" \
+  sh

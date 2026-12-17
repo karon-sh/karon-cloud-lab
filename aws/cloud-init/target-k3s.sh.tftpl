@@ -1,0 +1,82 @@
+#!/bin/bash
+set -euxo pipefail
+exec > >(tee /var/log/karon-target-k3s.log) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl
+
+# 1. Install real k3s Kubernetes cluster + Helm
+curl -sfL https://get.k3s.io | sh -
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+
+for i in $(seq 1 60); do
+  if kubectl get nodes >/dev/null 2>&1; then break; fi
+  sleep 2
+done
+
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+# 2. Deploy 2 real K8s workloads in namespace retail-prod
+kubectl create namespace retail-prod --dry-run=client -o yaml | kubectl apply -f -
+
+cat <<EOF | kubectl apply -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loyalty-node-api
+  namespace: retail-prod
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: loyalty-node-api }
+  template:
+    metadata:
+      labels: { app: loyalty-node-api, team: loyalty }
+    spec:
+      containers:
+        - name: api
+          image: node:20-alpine
+          command: ["sh", "-c", "mkdir -p /app && printf '{\"name\":\"loyalty-api\",\"lockfileVersion\":3,\"packages\":{\"\":{\"name\":\"loyalty-api\"},\"node_modules/lodash\":{\"version\":\"4.17.15\"}}}' >/app/package-lock.json && cd /app && node -e \"require('http').createServer((q,s)=>s.end('ok')).listen(8080)\""]
+          ports: [{ containerPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-py-svc
+  namespace: retail-prod
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: inventory-py-svc }
+  template:
+    metadata:
+      labels: { app: inventory-py-svc, team: supply-chain }
+    spec:
+      containers:
+        - name: svc
+          image: python:3.11-slim
+          env:
+            - name: PG_HOST
+              value: "${postgres_host}"
+          command: ["sh", "-c", "mkdir -p /app && printf 'urllib3==1.26.4\nFlask==2.0.1\n' >/app/requirements.txt && cd /app && python3 -c \"import http.server,socket,threading,time,os\ndef p():\n while True:\n  try: s=socket.create_connection((os.environ['PG_HOST'],5432),5); time.sleep(30); s.close()\n  except Exception: time.sleep(5)\nthreading.Thread(target=p,daemon=True).start()\nhttp.server.HTTPServer(('0.0.0.0',8081),http.server.SimpleHTTPRequestHandler).serve_forever()\""]
+          ports: [{ containerPort: 8081 }]
+EOF
+
+# 3. Install Karon's REAL published OCI Helm chart (agent-only DaemonSet reporting to central karon-server)
+kubectl create namespace karon-system --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n karon-system create secret generic karon-agent-auth \
+  --from-literal=api-key="${karon_api_key}" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon \
+  -n karon-system \
+  --set server.enabled=false \
+  --set agent.enabled=true \
+  --set agent.image.tag="${karon_version}" \
+  --set agent.serverUrl="${karon_server_url}" \
+  --set agent.existingAuthSecret="karon-agent-auth" \
+  --set agent.interval="30s" \
+  --set agent.appName="aws-k3s-retail" \
+  --set agent.env="prod" \
+  --set agent.team="platform-k8s"
