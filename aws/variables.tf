@@ -50,3 +50,9 @@ variable "enable_mainframe" {
   type        = bool
   default     = true
 }
+
+variable "enable_polyglot" {
+  description = "Spin up a polyglot Top-10 languages + SPA/CDN + datastores + legacy POSIX probe target"
+  type        = bool
+  default     = true
+}

@@ -40,7 +40,7 @@ done
 
 echo ""
 echo "==> Triggering live OSV.dev + Anchore Grype + CISA KEV sync..."
-curl -fsS -X POST "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/sync-cves" >/dev/null || true
+curl -fsS -X POST "${AUTH_HEADER[@]}" "${BASE_URL}/api/v1/vulnerabilities/sync" >/dev/null || true
 sleep 5
 
 echo ""

@@ -1,0 +1,411 @@
+#!/bin/bash
+set -euxo pipefail
+exec > >(tee /var/log/karon-target-polyglot.log) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y --no-install-recommends \
+  curl ca-certificates zip \
+  rustc g++ php-cli ruby elixir \
+  default-jdk-headless \
+  apache2 redis-server postgresql \
+  dotnet-sdk-8.0
+
+systemctl enable --now redis-server postgresql
+
+mkdir -p /opt/apps
+
+# ==============================================================================
+# 1. RUST (Real compiled rustc ELF binary + Axum Cargo.toml + Cargo.lock)
+# ==============================================================================
+mkdir -p /opt/apps/rust-gateway/target/release
+cat >/opt/apps/rust-gateway/Cargo.toml <<'EOF'
+[package]
+name = "rust-gateway"
+version = "1.4.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.7"
+hyper = "0.14.18"
+openssl = "0.10.45"
+EOF
+cat >/opt/apps/rust-gateway/Cargo.lock <<'EOF'
+version = 3
+
+[[package]]
+name = "axum"
+version = "0.7.4"
+
+[[package]]
+name = "hyper"
+version = "0.14.18"
+
+[[package]]
+name = "openssl"
+version = "0.10.45"
+
+[[package]]
+name = "tokio"
+version = "1.24.0"
+EOF
+cat >/opt/apps/rust-gateway/main.rs <<'EOF'
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::Duration;
+fn main() {
+    thread::spawn(|| loop {
+        if let Ok(_s) = TcpStream::connect("127.0.0.1:6379") {
+            thread::sleep(Duration::from_secs(30));
+        } else {
+            thread::sleep(Duration::from_secs(5));
+        }
+    });
+    let listener = TcpListener::bind("0.0.0.0:8090").unwrap();
+    for stream in listener.incoming().flatten() {
+        let mut s = stream;
+        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    }
+}
+EOF
+rustc -O /opt/apps/rust-gateway/main.rs -o /opt/apps/rust-gateway/target/release/rust-gateway
+
+# ==============================================================================
+# 2. PHP (Real php built-in server + Laravel composer.json + composer.lock)
+# ==============================================================================
+mkdir -p /opt/apps/php-cms-laravel
+cat >/opt/apps/php-cms-laravel/index.php <<'EOF'
+<?php echo "php-cms-laravel ok\n";
+EOF
+cat >/opt/apps/php-cms-laravel/composer.json <<'EOF'
+{"name": "acme/php-cms-laravel", "require": {"laravel/framework": "^9.0", "guzzlehttp/guzzle": "7.4.2"}}
+EOF
+cat >/opt/apps/php-cms-laravel/composer.lock <<'EOF'
+{
+  "packages": [
+    {"name": "laravel/framework", "version": "v9.52.0", "license": ["MIT"]},
+    {"name": "guzzlehttp/guzzle", "version": "7.4.2", "license": ["MIT"]},
+    {"name": "symfony/http-foundation", "version": "v5.4.19", "license": ["MIT"]}
+  ]
+}
+EOF
+
+# ==============================================================================
+# 3. RUBY (Real ruby TCP server + Rails Gemfile + Gemfile.lock)
+# ==============================================================================
+mkdir -p /opt/apps/ruby-billing-rails
+cat >/opt/apps/ruby-billing-rails/Gemfile <<'EOF'
+source "https://rubygems.org"
+gem "rails", "6.1.7"
+gem "rack", "2.2.3"
+gem "nokogiri", "1.13.6"
+EOF
+cat >/opt/apps/ruby-billing-rails/Gemfile.lock <<'EOF'
+GEM
+  remote: https://rubygems.org/
+  specs:
+    rails (6.1.7)
+    rack (2.2.3)
+    nokogiri (1.13.6)
+    puma (5.6.4)
+
+PLATFORMS
+  ruby
+EOF
+cat >/opt/apps/ruby-billing-rails/server.rb <<'EOF'
+require 'socket'
+Thread.new do
+  loop do
+    begin
+      s = TCPSocket.new("${postgres_host}", 5432)
+      sleep 30
+      s.close
+    rescue
+      sleep 5
+    end
+  end
+end
+server = TCPServer.new('0.0.0.0', 8092)
+loop do
+  c = server.accept
+  c.print "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+  c.close
+end
+EOF
+
+# ==============================================================================
+# 4. ELIXIR / BEAM (Real beam.smp running Phoenix-attributed server + mix.lock)
+# ==============================================================================
+mkdir -p /opt/apps/elixir-realtime-phoenix
+cat >/opt/apps/elixir-realtime-phoenix/mix.exs <<'EOF'
+defmodule Realtime.MixProject do
+  def deps, do: [{:phoenix, "~> 1.6.15"}, {:plug, "~> 1.13.6"}]
+end
+EOF
+cat >/opt/apps/elixir-realtime-phoenix/mix.lock <<'EOF'
+%%{
+  "phoenix": {:hex, :phoenix, "1.6.15", "abc", [:mix], [], "hexpm", "def"},
+  "plug": {:hex, :plug, "1.13.6", "abc", [:mix], [], "hexpm", "def"},
+  "cowboy": {:hex, :cowboy, "2.9.0", "abc", [:rebar3], [], "hexpm", "def"},
+}
+EOF
+cat >/opt/apps/elixir-realtime-phoenix/server.exs <<'EOF'
+{:ok, listen} = :gen_tcp.listen(8093, [:binary, active: false, reuseaddr: true])
+defmodule Loop do
+  def run(l) do
+    case :gen_tcp.accept(l) do
+      {:ok, s} -> :gen_tcp.send(s, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); :gen_tcp.close(s)
+      _ -> :ok
+    end
+    run(l)
+  end
+end
+Loop.run(listen)
+EOF
+
+# ==============================================================================
+# 5. C++ (Real compiled g++ ELF linked to libstdc++ + conan.lock + vcpkg.json)
+# ==============================================================================
+mkdir -p /opt/apps/cpp-pricing-engine
+cat >/opt/apps/cpp-pricing-engine/conan.lock <<'EOF'
+{
+  "version": "0.5",
+  "requires": [
+    "openssl/1.1.1t#abc",
+    "zlib/1.2.11#def",
+    "libcurl/7.86.0#ghi"
+  ]
+}
+EOF
+cat >/opt/apps/cpp-pricing-engine/vcpkg.json <<'EOF'
+{"name": "cpp-pricing-engine", "dependencies": ["boost-asio", "nlohmann-json"]}
+EOF
+cat >/opt/apps/cpp-pricing-engine/main.cpp <<'EOF'
+#include <iostream>
+#include <cstring>
+#include <unistd.h>
+#include <netinet/in.h>
+int main() {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    int opt = 1; setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons(8094);
+    bind(s, (sockaddr*)&addr, sizeof(addr));
+    listen(s, 8);
+    std::cout << "cpp-pricing-engine listening on :8094" << std::endl;
+    while (true) {
+        int c = accept(s, nullptr, nullptr);
+        if (c >= 0) { const char* r = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"; write(c, r, strlen(r)); close(c); }
+    }
+}
+EOF
+g++ -O2 /opt/apps/cpp-pricing-engine/main.cpp -o /opt/apps/cpp-pricing-engine/pricing-engine
+
+# ==============================================================================
+# 6 & 7. KOTLIN (Ktor) & SCALA (Akka) real JVM processes + gradle.lockfile
+# ==============================================================================
+mkdir -p /opt/apps/kotlin-payments-ktor/lib /opt/apps/scala-stream-akka/lib
+
+cat >/tmp/JvmSrv.java <<'EOF'
+import java.net.*; import java.io.*;
+public class JvmSrv {
+  public static void main(String[] args) throws Exception {
+    int port = Integer.parseInt(args[0]);
+    try (ServerSocket ss = new ServerSocket(port)) {
+      while (true) {
+        try (Socket s = ss.accept()) {
+          s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".getBytes());
+        } catch (Exception ignored) {}
+      }
+    }
+  }
+}
+EOF
+javac /tmp/JvmSrv.java -d /opt/apps/kotlin-payments-ktor
+cp /opt/apps/kotlin-payments-ktor/JvmSrv.class /opt/apps/scala-stream-akka/JvmSrv.class
+mkdir -p /tmp/empty-jar && touch /tmp/empty-jar/MANIFEST.MF
+(cd /tmp/empty-jar && zip -q /opt/apps/kotlin-payments-ktor/lib/kotlin-stdlib-1.9.22.jar MANIFEST.MF)
+(cd /tmp/empty-jar && zip -q /opt/apps/kotlin-payments-ktor/lib/ktor-server-core-2.3.5.jar MANIFEST.MF)
+(cd /tmp/empty-jar && zip -q /opt/apps/scala-stream-akka/lib/scala-library-2.13.12.jar MANIFEST.MF)
+(cd /tmp/empty-jar && zip -q /opt/apps/scala-stream-akka/lib/akka-actor_2.13-2.6.20.jar MANIFEST.MF)
+
+cat >/opt/apps/kotlin-payments-ktor/gradle.lockfile <<'EOF'
+io.ktor:ktor-server-core:2.3.5=compileClasspath
+org.jetbrains.kotlin:kotlin-stdlib:1.9.22=compileClasspath
+com.fasterxml.jackson.core:jackson-databind:2.13.0=compileClasspath
+EOF
+
+cat >/opt/apps/scala-stream-akka/gradle.lockfile <<'EOF'
+com.typesafe.akka:akka-actor_2.13:2.6.20=compileClasspath
+org.scala-lang:scala-library:2.13.12=compileClasspath
+io.netty:netty-codec-http2:4.1.97.Final=compileClasspath
+EOF
+
+# ==============================================================================
+# 8. LINUX .NET 8 (Real compiled dotnet DLL + runtimeconfig.json + deps.json)
+# ==============================================================================
+mkdir -p /opt/apps/dotnet-inventory-api
+cd /opt/apps/dotnet-inventory-api
+cat >/opt/apps/dotnet-inventory-api/dotnet-inventory-api.csproj <<'EOF'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>
+EOF
+cat >/opt/apps/dotnet-inventory-api/Program.cs <<'EOF'
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+var listener = new TcpListener(IPAddress.Any, 8097);
+listener.Start();
+while (true) {
+    using var client = listener.AcceptTcpClient();
+    using var stream = client.GetStream();
+    var resp = Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    stream.Write(resp, 0, resp.Length);
+}
+EOF
+DOTNET_CLI_HOME=/tmp/dotnet HOME=/tmp/dotnet dotnet build -c Release --nologo
+cat >/opt/apps/dotnet-inventory-api/bin/Release/net8.0/dotnet-inventory-api.deps.json <<'EOF'
+{
+  "runtimeTarget": { "name": ".NETCoreApp,Version=v8.0" },
+  "libraries": {
+    "dotnet-inventory-api/1.0.0": { "type": "project" },
+    "Newtonsoft.Json/12.0.3": { "type": "package", "serviceable": true },
+    "System.Text.Json/6.0.0": { "type": "package", "serviceable": true }
+  }
+}
+EOF
+
+# ==============================================================================
+# 9. APACHE HTTPD + STATIC LEGACY SPA & CDN SCANNER
+# ==============================================================================
+mkdir -p /var/www/legacy-partner-spa/assets
+cat >/var/www/legacy-partner-spa/index.html <<'EOF'
+<!doctype html>
+<html>
+<head>
+  <title>Legacy Partner Portal</title>
+  <script src="https://code.jquery.com/jquery-3.4.1.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios@0.21.1/dist/axios.min.js"></script>
+  <script src="/assets/lodash-4.17.15.min.js"></script>
+  <script src="/assets/angular-1.7.8.min.js"></script>
+</head>
+<body>Legacy Partner SPA</body>
+</html>
+EOF
+echo '/*! @license Lodash 4.17.15 */' >/var/www/legacy-partner-spa/assets/lodash-4.17.15.min.js
+echo '/*! AngularJS v1.7.8 */' >/var/www/legacy-partner-spa/assets/angular-1.7.8.min.js
+touch -d "2020-05-10 00:00:00" /var/www/legacy-partner-spa /var/www/legacy-partner-spa/index.html
+
+sed -i 's/Listen 80/Listen 8098/' /etc/apache2/ports.conf
+cat >/etc/apache2/sites-available/000-default.conf <<'EOF'
+<VirtualHost *:8098>
+    DocumentRoot /var/www/legacy-partner-spa
+    <Directory /var/www/legacy-partner-spa>
+        Require all granted
+    </Directory>
+</VirtualHost>
+EOF
+systemctl enable --now apache2
+systemctl restart apache2
+
+# ==============================================================================
+# Start all polyglot workloads as systemd services
+# ==============================================================================
+make_svc() {
+  local name="$1" workdir="$2" exec_cmd="$3"
+  cat >"/etc/systemd/system/$name.service" <<SVC
+[Unit]
+Description=Karon Polyglot $name
+After=network-online.target redis-server.service postgresql.service
+[Service]
+WorkingDirectory=$workdir
+ExecStart=$exec_cmd
+Restart=always
+[Install]
+WantedBy=multi-user.target
+SVC
+  systemctl enable --now "$name"
+}
+
+make_svc rust-gateway /opt/apps/rust-gateway "/opt/apps/rust-gateway/target/release/rust-gateway"
+make_svc php-cms-laravel /opt/apps/php-cms-laravel "/usr/bin/php -S 0.0.0.0:8091 -t /opt/apps/php-cms-laravel"
+make_svc ruby-billing-rails /opt/apps/ruby-billing-rails "/usr/bin/ruby /opt/apps/ruby-billing-rails/server.rb"
+make_svc elixir-realtime-phoenix /opt/apps/elixir-realtime-phoenix "/usr/bin/elixir /opt/apps/elixir-realtime-phoenix/server.exs"
+make_svc cpp-pricing-engine /opt/apps/cpp-pricing-engine "/opt/apps/cpp-pricing-engine/pricing-engine"
+make_svc kotlin-payments-ktor /opt/apps/kotlin-payments-ktor "/usr/bin/java -cp /opt/apps/kotlin-payments-ktor/lib/kotlin-stdlib-1.9.22.jar:/opt/apps/kotlin-payments-ktor/lib/ktor-server-core-2.3.5.jar:/opt/apps/kotlin-payments-ktor JvmSrv 8095"
+make_svc scala-stream-akka /opt/apps/scala-stream-akka "/usr/bin/java -cp /opt/apps/scala-stream-akka/lib/scala-library-2.13.12.jar:/opt/apps/scala-stream-akka/lib/akka-actor_2.13-2.6.20.jar:/opt/apps/scala-stream-akka JvmSrv 8096"
+make_svc dotnet-inventory-api /opt/apps/dotnet-inventory-api/bin/Release/net8.0 "/usr/bin/dotnet /opt/apps/dotnet-inventory-api/bin/Release/net8.0/dotnet-inventory-api.dll"
+
+# ==============================================================================
+# Install REAL karon-agent via karon.sh/install.sh + multi-app app_mappings!
+# ==============================================================================
+curl -fsSL https://karon.sh/install.sh | \
+  KARON_VERSION="${karon_version}" \
+  KARON_SERVER_URL="${karon_server_url}" \
+  KARON_API_KEY="${karon_api_key}" \
+  KARON_APP_NAME="polyglot-shared-vm" \
+  KARON_ENV="prod" \
+  KARON_TEAM="engineering-platform" \
+  KARON_INTERVAL="30s" \
+  sh
+
+cat >/etc/karon/agent.yaml <<YAML
+server_url: "${karon_server_url}"
+api_key: "${karon_api_key}"
+interval: 30s
+app:
+  name: "polyglot-shared-vm"
+  environment: "prod"
+  team: "engineering-platform"
+  criticality: "tier-1"
+scan:
+  scan_os_packages: true
+  scan_served_dirs: true
+  scan_tls_certs: true
+  use_syft: true
+  max_sbom_dirs: 25
+app_mappings:
+  - path_prefix: "/opt/apps/rust-gateway"
+    app_name: "rust-gateway"
+  - path_prefix: "/opt/apps/php-cms-laravel"
+    app_name: "php-cms-laravel"
+  - path_prefix: "/opt/apps/ruby-billing-rails"
+    app_name: "ruby-billing-rails"
+  - path_prefix: "/opt/apps/elixir-realtime-phoenix"
+    app_name: "elixir-realtime-phoenix"
+  - path_prefix: "/opt/apps/cpp-pricing-engine"
+    app_name: "cpp-pricing-engine"
+  - path_prefix: "/opt/apps/kotlin-payments-ktor"
+    app_name: "kotlin-payments-ktor"
+  - path_prefix: "/opt/apps/scala-stream-akka"
+    app_name: "scala-stream-akka"
+  - path_prefix: "/opt/apps/dotnet-inventory-api"
+    app_name: "dotnet-inventory-api"
+  - path_prefix: "/var/www/legacy-partner-spa"
+    app_name: "legacy-partner-spa"
+  - cmd_contains: "apache2"
+    app_name: "legacy-partner-spa"
+  - cmd_contains: "redis-server"
+    app_name: "core-datastores"
+  - cmd_contains: "postgres"
+    app_name: "core-datastores"
+YAML
+chown root:karon /etc/karon/agent.yaml
+chmod 0640 /etc/karon/agent.yaml
+
+systemctl restart karon-agent
+
+# ==============================================================================
+# 11. BONUS: Run REAL zero-dependency scripts/karon-legacy-probe.sh (POSIX /bin/sh)
+# ==============================================================================
+curl -fsSL https://raw.githubusercontent.com/karon-sh/karon/main/scripts/karon-legacy-probe.sh -o /opt/apps/karon-legacy-probe.sh
+chmod +x /opt/apps/karon-legacy-probe.sh
+KARON_APP_NAME="legacy-posix-probe-erp" KARON_ENV="prod" KARON_TEAM="legacy-ops" \
+  sh /opt/apps/karon-legacy-probe.sh --dry-run \
+  | sed 's/"machine_id":"[^"]*"/"machine_id":"legacy-posix-sles-01"/g; s/"hostname":"[^"]*"/"hostname":"legacy-posix-sles-01"/g; s/"agent_id":"[^"]*"/"agent_id":"karon-legacy-posix-01"/g' \
+  | curl -fsS -X POST -H "Content-Type: application/json" -H "Authorization: Bearer ${karon_api_key}" --data-binary @- "${karon_server_url}/api/v1/snapshots" || true
